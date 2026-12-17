@@ -1,0 +1,299 @@
+{
+  "info": {
+    "_postman_id": "0fe4b935-92c1-4d7f-b973-857efe454716",
+    "name": "Shuru Wallet API",
+    "description": "Primary wallet APIs. Run in order (or use the Collection Runner).\n\nSetup: `make infra-up`, `make run`, `make db-seed` (users 1, 2, 3).\n\n- Auth is mocked: `X-User-ID` header = caller's user id (`{{userId}}` / `{{receiverUserId}}`).\n- Money movements send a fresh `Idempotency-Key` UUID (`{{$guid}}`) on every send.\n- `walletId`, `receiverWalletId` and `cursor` are filled automatically by the test scripts. If a user already has a wallet (create returns 400), set the id variable manually.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "17796666",
+    "_collection_link": "https://go.postman.co/collection/17796666-0fe4b935-92c1-4d7f-b973-857efe454716?source=collection_link"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080/api/v1" },
+    { "key": "userId", "value": "1" },
+    { "key": "receiverUserId", "value": "2" },
+    { "key": "walletId", "value": "" },
+    { "key": "receiverWalletId", "value": "" },
+    { "key": "cursor", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://localhost:8080/ready",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8080",
+          "path": ["ready"]
+        },
+        "description": "Readiness probe: 200 when the database is reachable."
+      },
+      "response": []
+    },
+    {
+      "name": "1. Create Wallet (sender)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+              "if (pm.response.code === 202) {",
+              "    pm.collectionVariables.set('walletId', pm.response.json().data.id);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "X-User-ID", "value": "{{userId}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/wallets",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets"]
+        },
+        "description": "Creates a zero-balance wallet for the caller. 202 on success, 400 if the user already has a wallet."
+      },
+      "response": []
+    },
+    {
+      "name": "2. Create Wallet (receiver)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+              "if (pm.response.code === 202) {",
+              "    pm.collectionVariables.set('receiverWalletId', pm.response.json().data.id);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "X-User-ID", "value": "{{receiverUserId}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/wallets",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets"]
+        },
+        "description": "Creates the wallet that receives transfers."
+      },
+      "response": []
+    },
+    {
+      "name": "3. Deposit",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('transaction completed', () => pm.expect(pm.response.json().data.status).to.eql('COMPLETED'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "X-User-ID", "value": "{{userId}}" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": 500\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/wallets/{{walletId}}/deposit",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets", "{{walletId}}", "deposit"]
+        },
+        "description": "Amount must be 1–100000 (else 400). Re-sending with the same Idempotency-Key replays the result without crediting again; the same key with a different amount returns 409."
+      },
+      "response": []
+    },
+    {
+      "name": "4. Withdraw",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "X-User-ID", "value": "{{userId}}" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": 100\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/wallets/{{walletId}}/withdraw",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets", "{{walletId}}", "withdraw"]
+        },
+        "description": "400 insufficient balance if the amount exceeds the balance (the transaction is marked FAILED)."
+      },
+      "response": []
+    },
+    {
+      "name": "5. Transfer",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "X-User-ID", "value": "{{userId}}" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"receiver_wallet_id\": {{receiverWalletId}},\n  \"amount\": 50\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/wallets/{{walletId}}/transfer",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets", "{{walletId}}", "transfer"]
+        },
+        "description": "Moves money from the caller's wallet to receiver_wallet_id. 400 for the same wallet or insufficient balance, 404 if the receiver does not exist."
+      },
+      "response": []
+    },
+    {
+      "name": "6. Get Balance",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "X-User-ID", "value": "{{userId}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/wallets/{{walletId}}/balance",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets", "{{walletId}}", "balance"]
+        },
+        "description": "404 if the wallet does not exist or belongs to another user."
+      },
+      "response": []
+    },
+    {
+      "name": "7. Get Receiver Balance",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "X-User-ID", "value": "{{receiverUserId}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/wallets/{{receiverWalletId}}/balance",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets", "{{receiverWalletId}}", "balance"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "8. History (first page)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const next = pm.response.json().data.next_cursor;",
+              "pm.collectionVariables.set('cursor', next === null ? '' : next);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "X-User-ID", "value": "{{userId}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/wallets/{{walletId}}/history",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets", "{{walletId}}", "history"]
+        },
+        "description": "Ledger entries, newest first, 10 per page. Saves next_cursor into the `cursor` variable (null when there are no more pages)."
+      },
+      "response": []
+    },
+    {
+      "name": "9. History (next page)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const next = pm.response.json().data.next_cursor;",
+              "pm.collectionVariables.set('cursor', next === null ? '' : next);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "X-User-ID", "value": "{{userId}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/wallets/{{walletId}}/history?cursor={{cursor}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["wallets", "{{walletId}}", "history"],
+          "query": [
+            { "key": "cursor", "value": "{{cursor}}" }
+          ]
+        },
+        "description": "Fetches the page after `cursor`. With an empty cursor this returns the first page again."
+      },
+      "response": []
+    }
+  ]
+}
